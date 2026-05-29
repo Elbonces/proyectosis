@@ -1,6 +1,7 @@
 #include <ESP32Servo.h>
 #include <Wire.h>
 #include <U8g2lib.h>
+#include <math.h>
 
 // ======================================================
 // OLED SSD1306 I2C
@@ -11,44 +12,28 @@
 U8G2_SSD1306_128X64_NONAME_F_HW_I2C u8g2(U8G2_R0);
 
 // ======================================================
-// SERVO 360
+// SERVO 180°
 // Señal -> GPIO18
 // ======================================================
 
 Servo servo;
 
-// ===== CALIBRACION SERVO =====
-int STOP  = 92;
-int SPEED = 8;
-
-int RIGHT = STOP + SPEED + 2;
-int LEFT  = STOP - SPEED + 2;
-
-// tiempo aproximado para 180°
-// debes calibrarlo
-int tiempo180 = 3000;
-
 // ======================================================
 // HC-SR04
+// SOLO SENSOR 1
 // ======================================================
 
-// SENSOR 1
 #define TRIG1 5
 #define ECHO1 19
-
-// SENSOR 2
-#define TRIG2 23
-#define ECHO2 25
 
 // ======================================================
 // VARIABLES
 // ======================================================
 
-float distancia1 = 0;
-float distancia2 = 0;
+float distancia = 0;
 
 // ======================================================
-// FUNCION MEDIR DISTANCIA
+// FUNCION DISTANCIA
 // ======================================================
 
 float medirDistancia(int trigPin, int echoPin) {
@@ -63,7 +48,6 @@ float medirDistancia(int trigPin, int echoPin) {
 
   long duracion = pulseIn(echoPin, HIGH, 30000);
 
-  // si no detecta nada
   if (duracion == 0) {
     return 0;
   }
@@ -74,44 +58,73 @@ float medirDistancia(int trigPin, int echoPin) {
 }
 
 // ======================================================
-// FUNCION OLED
+// FUNCION RADAR OLED
 // ======================================================
 
-void mostrarOLED(String direccion) {
+void dibujarRadar(int angulo, float distancia) {
 
   u8g2.clearBuffer();
 
-  // ===== TITULO =====
-  u8g2.setFont(u8g2_font_ncenB08_tr);
-  u8g2.drawStr(18, 12, "RADAR ESP32");
+  // ==================================================
+  // CENTRO RADAR
+  // ==================================================
 
-  // ===== LINEA =====
-  u8g2.drawLine(0, 16, 128, 16);
+  int cx = 64;
+  int cy = 63;
 
-  // ===== DIRECCION =====
-  u8g2.setFont(u8g2_font_6x12_tr);
+  // ==================================================
+  // ARCOS
+  // ==================================================
 
-  u8g2.setCursor(5, 30);
-  u8g2.print("Movimiento:");
+  u8g2.drawCircle(cx, cy, 15,
+                  U8G2_DRAW_UPPER_LEFT |
+                  U8G2_DRAW_UPPER_RIGHT);
 
-  u8g2.setCursor(80, 30);
-  u8g2.print(direccion);
+  u8g2.drawCircle(cx, cy, 30,
+                  U8G2_DRAW_UPPER_LEFT |
+                  U8G2_DRAW_UPPER_RIGHT);
 
-  // ===== SENSOR 1 =====
-  u8g2.setCursor(5, 45);
-  u8g2.print("HC1:");
+  u8g2.drawCircle(cx, cy, 45,
+                  U8G2_DRAW_UPPER_LEFT |
+                  U8G2_DRAW_UPPER_RIGHT);
 
-  u8g2.setCursor(45, 45);
-  u8g2.print(distancia1, 1);
-  u8g2.print(" cm");
+  u8g2.drawCircle(cx, cy, 60,
+                  U8G2_DRAW_UPPER_LEFT |
+                  U8G2_DRAW_UPPER_RIGHT);
 
-  // ===== SENSOR 2 =====
-  u8g2.setCursor(5, 60);
-  u8g2.print("HC2:");
+  // ==================================================
+  // LINEA BASE
+  // ==================================================
 
-  u8g2.setCursor(45, 60);
-  u8g2.print(distancia2, 1);
-  u8g2.print(" cm");
+  u8g2.drawLine(4, 63, 124, 63);
+
+  // ==================================================
+  // LINEA RADAR
+  // ==================================================
+
+  float rad = radians(angulo);
+
+  int x = cx + 60 * cos(rad);
+  int y = cy - 60 * sin(rad);
+
+  u8g2.drawLine(cx, cy, x, y);
+
+  // ==================================================
+  // OBJETO DETECTADO
+  // ==================================================
+
+  // limitar distancia visible
+  if (distancia > 0 && distancia < 60) {
+
+    int ox = cx + distancia * cos(rad);
+    int oy = cy - distancia * sin(rad);
+
+    u8g2.drawDisc(ox, oy, 2);
+  }
+
+  // ==================================================
+  // ENVIAR A OLED
+  // ==================================================
 
   u8g2.sendBuffer();
 }
@@ -124,26 +137,22 @@ void setup() {
 
   Serial.begin(115200);
 
-  // ===== OLED =====
+  // OLED
   u8g2.begin();
 
-  // ===== SERVO =====
+  // SERVO
   servo.attach(18);
 
-  // ===== HC-SR04 =====
+  // HC-SR04
   pinMode(TRIG1, OUTPUT);
   pinMode(ECHO1, INPUT);
 
-  pinMode(TRIG2, OUTPUT);
-  pinMode(ECHO2, INPUT);
-
-  // ===== INICIO =====
-  servo.write(STOP);
-
+  // PANTALLA INICIO
   u8g2.clearBuffer();
 
   u8g2.setFont(u8g2_font_ncenB08_tr);
-  u8g2.drawStr(15, 30, "INICIANDO...");
+  u8g2.drawStr(12, 30, "RADAR INICIANDO");
+
   u8g2.sendBuffer();
 
   delay(2000);
@@ -156,70 +165,52 @@ void setup() {
 void loop() {
 
   // ==================================================
-  // GIRAR DERECHA
+  // BARRIDO 0° -> 180°
   // ==================================================
 
-  servo.write(RIGHT);
+  for (int angulo = 0; angulo <= 180; angulo++) {
 
-  unsigned long tiempoInicio = millis();
+    // mover servo
+    servo.write(angulo);
 
-  while (millis() - tiempoInicio < tiempo180) {
+    delay(15);
 
-    distancia1 = medirDistancia(TRIG1, ECHO1);
-    distancia2 = medirDistancia(TRIG2, ECHO2);
+    // medir distancia
+    distancia = medirDistancia(TRIG1, ECHO1);
 
-    mostrarOLED("Derecha");
+    // dibujar radar
+    dibujarRadar(angulo, distancia);
 
-    // ===== SERIAL =====
-    Serial.print("HC1: ");
-    Serial.print(distancia1);
-    Serial.print(" cm   ");
+    // serial
+    Serial.print("Angulo: ");
+    Serial.print(angulo);
 
-    Serial.print("HC2: ");
-    Serial.print(distancia2);
+    Serial.print("  Distancia: ");
+    Serial.print(distancia);
+
     Serial.println(" cm");
-
-    delay(80);
   }
 
-  // ===== DETENER =====
-  servo.write(STOP);
-
-  mostrarOLED("STOP");
-
-  delay(1000);
-
   // ==================================================
-  // GIRAR IZQUIERDA
+  // BARRIDO 180° -> 0°
   // ==================================================
 
-  servo.write(LEFT);
+  for (int angulo = 180; angulo >= 0; angulo--) {
 
-  tiempoInicio = millis();
+    servo.write(angulo);
 
-  while (millis() - tiempoInicio < tiempo180) {
+    delay(15);
 
-    distancia1 = medirDistancia(TRIG1, ECHO1);
-    distancia2 = medirDistancia(TRIG2, ECHO2);
+    distancia = medirDistancia(TRIG1, ECHO1);
 
-    mostrarOLED("Izquierda");
+    dibujarRadar(angulo, distancia);
 
-    // ===== SERIAL =====
-    Serial.print("HC1: ");
-    Serial.print(distancia1);
-    Serial.print(" cm   ");
+    Serial.print("Angulo: ");
+    Serial.print(angulo);
 
-    Serial.print("HC2: ");
-    Serial.print(distancia2);
+    Serial.print("  Distancia: ");
+    Serial.print(distancia);
+
     Serial.println(" cm");
-
-    delay(80);
   }
-
-  // ===== DETENER =====
-  servo.write(STOP);
-
-  mostrarOLED("STOP");
-
-  delay(1000);
 }
